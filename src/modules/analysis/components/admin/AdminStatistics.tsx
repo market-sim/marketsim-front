@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { BarChart3 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { analysisAdminApi, type AdminStats } from "../../../../api/endpoints";
+import { analysisAdminApi, type AnalysisAdminStats } from "../../../../api/endpoints";
 import { errorMessage } from "../../../../api/client";
 import { CardShell, DISPLAY, MONO } from "../../../../shared/ui";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../../app/components/ui/select";
@@ -58,7 +58,7 @@ function Legend({ items }: { items: { color: string; label: string }[] }) {
 export default function AdminStatistics() {
   const c = useChartColors();
   const [weeks, setWeeks] = useState(12);
-  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [stats, setStats] = useState<AnalysisAdminStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);

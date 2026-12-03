@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { assetsApi, type Asset } from "../../api/endpoints";
+import { assetsApi, portfolioApi, type Asset, type Portfolio } from "../../api/endpoints";
 import {
   ComposedChart,
   Area,
@@ -48,13 +48,26 @@ import {
 } from "lucide-react";
 import { fmt, pct, priceDisplay, MONO, DISPLAY, SignalBadge, SectionHeader, CardShell } from "../../shared/ui";
 import type { Signal, Sentiment, Direction, BankStatus } from "../../shared/ui";
-import { portfolioData, marketAssets, aiInsights } from "./mockData";
+import DashboardTop from "./DashboardTop";
+import { quotePrice } from "../market/LiveQuotes";
+import { useAuth } from "../../auth/AuthContext";
 
 export default function DashboardPage() {
   const navigate = useNavigate();
   // Module 5 : cotations venant du backend (GET /api/market/assets)
   const [assets, setAssets] = useState<Asset[]>([]);
-  useEffect(() => { assetsApi.list().then(setAssets).catch(() => setAssets([])); }, []);
+  useEffect(() => {
+    const load = () => assetsApi.list().then(setAssets).catch(() => setAssets([]));
+    load();
+    const id = window.setInterval(load, 5000);   // prix du moteur de prix (module 5)
+    return () => window.clearInterval(id);
+  }, []);
+  // Module 2 : portefeuille virtuel reel (GET /api/trading/portfolio)
+  const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
+  // (pas pour l'admin : il n'a ni portefeuille ni score)
+  const isAdmin = useAuth().user?.role === "ADMIN";
+  useEffect(() => { if (!isAdmin) portfolioApi.get().then(setPortfolio).catch(() => setPortfolio(null)); }, [isAdmin]);
+  const inProfit = portfolio?.positions.filter((p) => p.unrealizedPnl > 0).length ?? 0;
 
   const dashModules = [
     { id: 2, navId: "trading",    title: "Trading & Risk",      Icon: TrendingUp,   description: "Order execution, portfolio & Stop-loss AI",         iconBg: "bg-emerald-50", iconColor: "text-emerald-600" },
@@ -67,76 +80,32 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
-      {/* KPI */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: "Virtual Portfolio", value: "$125,480", sub: "+$2,340 today (+1.9%)",  positive: true,  Icon: Wallet },
-          { label: "Open Positions",    value: "7",        sub: "3 positions in profit",   positive: true,  Icon: Target },
-          { label: "Win Rate",          value: "64.3%",    sub: "Last 30 trading days",    positive: true,  Icon: Award  },
-          { label: "AI Risk Score",     value: "23 / 100", sub: "Low exposure level",      positive: true,  Icon: Zap    },
-        ].map(({ label, value, sub, positive, Icon }) => (
-          <CardShell key={label} className="p-5 hover:shadow-sm transition-shadow">
-            <div className="flex items-start justify-between mb-3">
-              <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-widest">{label}</p>
-              <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center shrink-0">
-                <Icon className="w-4 h-4 text-blue-600" />
+      {/* Haut du tableau de bord : vraies donnees (portefeuille, niveau, parties, decisions de l'IA) */}
+      <DashboardTop />
+
+      {/* Module 2 : portefeuille de trading reel (GET /api/trading/portfolio) */}
+      {portfolio && (
+        <button type="button" onClick={() => navigate("/trading")} className="block w-full text-start">
+        <CardShell className="p-4 hover:shadow-sm transition-shadow">
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center"><TrendingUp className="w-4 h-4 text-emerald-600" /></div>
+              <div>
+                <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-widest">Compte de trading</p>
+                <p className="text-lg font-semibold text-foreground" style={MONO}>{fmt(portfolio.equity)}</p>
               </div>
             </div>
-            <p className="text-2xl font-semibold text-foreground" style={MONO}>{value}</p>
-            <p className={`text-[11px] mt-1.5 ${positive ? "text-emerald-600" : "text-red-500"}`}>{sub}</p>
-          </CardShell>
-        ))}
-      </div>
-
-      {/* Chart + Insights */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <CardShell className="lg:col-span-2 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground" style={DISPLAY}>Portfolio Performance</h3>
-              <p className="text-[11px] text-muted-foreground mt-0.5">vs. S&amp;P 500 benchmark · 30 days</p>
-            </div>
-            <div className="flex items-center gap-4 text-[11px]">
-              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-blue-500" /><span className="text-muted-foreground">Portfolio</span></span>
-              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-slate-300" /><span className="text-muted-foreground">Benchmark</span></span>
-            </div>
-          </div>
-          <ResponsiveContainer width="100%" height={200}>
-            <ComposedChart data={portfolioData} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
-              <defs>
-                <linearGradient id="gradPortfolio" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#2563EB" stopOpacity={0.13} />
-                  <stop offset="95%" stopColor="#2563EB" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
-              <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#94A3B8" }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 10, fill: "#94A3B8" }} axisLine={false} tickLine={false} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
-              <Tooltip contentStyle={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: "8px", fontSize: "11px" }} formatter={(v: any) => [fmt(Number(v))]} labelStyle={{ color: "#64748B" }} />
-              <Line type="monotone" dataKey="benchmark" stroke="#CBD5E1" strokeWidth={1.5} dot={false} />
-              <Area type="monotone" dataKey="value" stroke="#2563EB" strokeWidth={2} fill="url(#gradPortfolio)" dot={false} />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </CardShell>
-
-        <CardShell className="p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-semibold text-foreground" style={DISPLAY}>AI Insights</h3>
-            <span className="text-[10px] font-semibold bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full">Live</span>
-          </div>
-          <div className="space-y-3">
-            {aiInsights.map((ins, i) => (
-              <div key={i} className={`rounded-lg p-3 border-l-2 ${ins.sentiment === "bullish" ? "bg-emerald-50 border-emerald-500" : ins.sentiment === "caution" ? "bg-amber-50 border-amber-400" : "bg-slate-50 border-slate-300"}`}>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-semibold text-foreground">{ins.asset}</span>
-                  <span className={`text-[10px] font-medium uppercase tracking-wide ${ins.sentiment === "bullish" ? "text-emerald-600" : ins.sentiment === "caution" ? "text-amber-600" : "text-slate-400"}`}>{ins.type}</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground leading-snug">{ins.message}</p>
-              </div>
-            ))}
+            <div><p className="text-[10px] text-muted-foreground uppercase tracking-widest">Rendement</p>
+              <p className={`text-sm font-semibold ${portfolio.totalReturnPct >= 0 ? "text-emerald-600" : "text-red-500"}`} style={MONO}>{portfolio.totalReturnPct >= 0 ? "+" : ""}{portfolio.totalReturnPct} %</p></div>
+            <div><p className="text-[10px] text-muted-foreground uppercase tracking-widest">Liquidités</p>
+              <p className="text-sm font-semibold text-foreground" style={MONO}>{fmt(portfolio.cash)}</p></div>
+            <div><p className="text-[10px] text-muted-foreground uppercase tracking-widest">Positions ouvertes</p>
+              <p className="text-sm font-semibold text-foreground">{portfolio.openPositions} <span className="text-[11px] font-normal text-muted-foreground">· {inProfit} en gain · {portfolio.pendingOrders} en attente</span></p></div>
+            <span className="ms-auto inline-flex items-center gap-1 text-[12px] font-medium text-blue-600">Ouvrir le trading <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" /></span>
           </div>
         </CardShell>
-      </div>
+        </button>
+      )}
 
       {/* Market Table */}
       <CardShell className="overflow-hidden">
@@ -150,9 +119,8 @@ export default function DashboardPage() {
               <tr className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground bg-muted/20">
                 <th className="text-left px-5 py-3">Asset</th>
                 <th className="text-right px-5 py-3">Price</th>
-                <th className="text-right px-5 py-3">24h Change</th>
+                <th className="text-right px-5 py-3">Variation du jour</th>
                 <th className="text-right px-5 py-3">Type</th>
-                <th className="text-right px-5 py-3">AI Signal</th>
                 <th className="px-5 py-3" />
               </tr>
             </thead>
@@ -170,7 +138,7 @@ export default function DashboardPage() {
                       </div>
                     </div>
                   </td>
-                  <td className="px-5 py-3.5 text-right"><span className="text-sm font-medium text-foreground" style={MONO}>{priceDisplay(Number(asset.price))}</span></td>
+                  <td className="px-5 py-3.5 text-right"><span className="text-sm font-medium text-foreground" style={MONO}>{quotePrice(asset)}</span></td>
                   <td className="px-5 py-3.5 text-right">
                     <span className={`inline-flex items-center gap-0.5 text-sm font-medium ${asset.changePct >= 0 ? "text-emerald-600" : "text-red-500"}`}>
                       {asset.changePct >= 0 ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
@@ -178,7 +146,6 @@ export default function DashboardPage() {
                     </span>
                   </td>
                   <td className="px-5 py-3.5 text-right"><span className="text-[11px] text-muted-foreground" style={MONO}>{asset.type}</span></td>
-                  <td className="px-5 py-3.5 text-right"><SignalBadge signal={asset.changePct >= 0 ? "BUY" : "SELL"} />  {/* TODO IA module 5 : vrai signal */}</td>
                   <td className="px-5 py-3.5 text-right">
                     <button className="text-[11px] text-blue-600 font-medium opacity-0 group-hover:opacity-100 transition-opacity hover:text-blue-800" onClick={() => navigate("/trading")}>Trade →</button>
                   </td>
@@ -210,10 +177,10 @@ export default function DashboardPage() {
             <div className="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center mb-3">
               <Shield className="w-4 h-4 text-white" />
             </div>
-            <p className="text-sm font-semibold text-white">Blockchain Layer</p>
-            <p className="text-[11px] text-blue-200 mt-1 leading-snug">Immutable trade records, NFT certificates &amp; XAI audit trail</p>
+            <p className="text-sm font-semibold text-white">Registre d&apos;audit</p>
+            <p className="text-[11px] text-blue-200 mt-1 leading-snug">Décisions de l&apos;IA figées, chaînées et vérifiables (preuves de Merkle)</p>
             <div className="mt-3 pt-3 border-t border-white/15 flex items-center justify-between">
-              <span className="text-[10px] font-medium text-blue-300">Hyperledger Fabric</span>
+              <span className="text-[10px] font-medium text-blue-300">Chaîne HMAC · pas encore de blockchain publique</span>
               <ChevronRight className="w-3.5 h-3.5 text-white/60 opacity-0 group-hover:opacity-100 transition-opacity" />
             </div>
           </div>
