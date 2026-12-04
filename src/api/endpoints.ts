@@ -1428,3 +1428,147 @@ export const supportApi = {
   decide: (id: number, approve: boolean, note: string) =>
     api.post<SupportThread>(`/admin/support/tickets/${id}/decision`, { approve, note }).then((r) => r.data),
 };
+
+// M7_BANKS_AND_STRESS_RUNS_API
+// --- Banques simulées ---
+
+export type BankModel = "CONVENTIONAL" | "NON_CONVENTIONAL";
+
+export type ConstraintSet =
+  | "INTEREST_BOOK"
+  | "PROFIT_SHARING"
+  | "COOPERATIVE"
+  | "NARROW"
+  | "OTHER";
+
+export interface SimulatedBank {
+  id?: number;
+  name: string;
+  model: BankModel;
+  constraintSet: ConstraintSet;
+  cet1Capital: number;
+  rwa: number;
+  hqla: number;
+  netOutflows30d: number;
+  availableStableFunding: number;
+  requiredStableFunding: number;
+  creditEad: number;
+  pd: number;
+  lgd: number;
+  bondBook: number;
+  modifiedDuration: number;
+  nplRatio: number;
+  profitShareBuffer: number;
+  dataSource?: "SIMULATED";
+  createdAt?: string;
+}
+
+export type SimulatedBankPayload = Omit<
+  SimulatedBank,
+  "id" | "dataSource" | "createdAt"
+>;
+
+export const banksApi = {
+  list: () =>
+    api.get<SimulatedBank[]>("/stress/banks").then((r) => r.data),
+
+  get: (id: number) =>
+    api.get<SimulatedBank>(`/stress/banks/${id}`).then((r) => r.data),
+
+  create: (bank: SimulatedBankPayload) =>
+    api.post<SimulatedBank>("/stress/banks", bank).then((r) => r.data),
+
+  update: (id: number, bank: SimulatedBankPayload) =>
+    api.put<SimulatedBank>(`/stress/banks/${id}`, bank).then((r) => r.data),
+
+  remove: (id: number) =>
+    api.delete(`/stress/banks/${id}`),
+};
+
+// --- Résultats des simulations de stress ---
+
+export type StressVerdict = "PASS" | "WARN" | "FAIL";
+
+export interface StressRunRequest {
+  bankId: number;
+  scenarioId: number;
+}
+
+export interface StressRun {
+  id: number;
+  bankId: number;
+  scenarioId: number;
+  bankName: string;
+  scenarioName: string;
+  formulaVersion: string;
+  constraintSet: ConstraintSet;
+  severity: StressScenario["severity"];
+  gdpShock: number;
+  rateShock: number;
+  creditShock: number;
+  pdBefore: number;
+  pdAfter: number;
+  lgdBefore: number;
+  lgdAfter: number;
+  additionalCreditLoss: number;
+  rateValueChange: number;
+  rateLoss: number;
+  marginLoss: number;
+  totalLoss: number;
+  capitalAfter: number;
+  rwaAfter: number;
+  cet1Before: number;
+  lcrBefore: number;
+  nsfrBefore: number;
+  cet1After: number;
+  lcrAfter: number;
+  nsfrAfter: number;
+  verdict: StressVerdict;
+  explanation: string;
+  createdAt: string;
+}
+
+export const stressRunsApi = {
+  list: () =>
+    api.get<StressRun[]>("/stress/runs").then((r) => r.data),
+
+  get: (id: number) =>
+    api.get<StressRun>(`/stress/runs/${id}`).then((r) => r.data),
+
+  create: (request: StressRunRequest) =>
+    api.post<StressRun>("/stress/runs", request).then((r) => r.data),
+};
+
+// --- Analyse de sensibilite M7 ---
+export interface StressSensitivityRequest {
+  bankId: number;
+  scenarioId: number;
+}
+
+export interface StressSensitivityPoint {
+  creditShock: number;
+  pdAfter: number;
+  lgdAfter: number;
+  additionalCreditLoss: number;
+  rateLoss: number;
+  marginLoss: number;
+  totalLoss: number;
+  capitalAfter: number;
+  rwaAfter: number;
+  cet1After: number;
+  lcrAfter: number;
+  nsfrAfter: number;
+  verdict: StressVerdict;
+}
+
+export interface StressSensitivityView {
+  bankName: string;
+  scenarioName: string;
+  formulaVersion: string;
+  points: StressSensitivityPoint[];
+}
+
+export const stressSensitivityApi = {
+  analyze: (request: StressSensitivityRequest) =>
+    api.post<StressSensitivityView>("/stress/runs/sensitivity", request).then((r) => r.data),
+};
