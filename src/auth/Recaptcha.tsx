@@ -51,12 +51,7 @@ async function loadConfig(isCancelled: () => boolean, onWaiting: () => void): Pr
     try {
       cachedConfig = await authApi.captchaConfig();
       return cachedConfig;
-    } catch (error) {
-      const status = (error as { response?: { status?: number } })?.response?.status;
-      if (status === 404) {
-        cachedConfig = { enabled: false, siteKey: null };
-        return cachedConfig;
-      }
+    } catch {
       if (isCancelled()) return null;
       onWaiting();
       await new Promise((r) => setTimeout(r, 3000));
