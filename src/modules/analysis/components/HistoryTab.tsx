@@ -249,7 +249,7 @@ function BacktestHistory({ strategies, openId, onOpen, onDeleted, onGoToBacktest
                     <td className="px-5 py-3 text-[11px] text-muted-foreground whitespace-nowrap" style={MONO}>{dateTime(b.createdAt)}</td>
                     <td className="px-2.5 py-3 max-w-[180px]">
                       <div className="text-sm font-medium text-foreground truncate" title={b.strategyName}>{b.strategyName}</div>
-                      <div className="text-[11px] text-muted-foreground">{typeShort[b.strategyType] ?? b.strategyType}</div>
+                      <div className="text-[11px] text-muted-foreground">{typeShort[b.strategyType] ?? b.strategyType}{b.aiFilter && <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-violet-50 text-violet-800 dark:bg-violet-950/40 dark:text-violet-200">Filtre IA</span>}</div>
                     </td>
                     <td className="px-2.5 py-3 text-foreground font-medium whitespace-nowrap">{b.symbol}</td>
                     <td className="px-2.5 py-3 text-[11px] text-muted-foreground whitespace-nowrap" style={MONO}>

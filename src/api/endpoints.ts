@@ -679,6 +679,8 @@ export interface BacktestRequest {
   splitDate?: string;
   /** taux sans risque annuel pour Sharpe et Sortino (0.02 = 2 %) ; 0 par defaut */
   riskFreeRate?: number;
+  /** filtre IA exploratoire (service ai-services/module3 lance) ; faux par defaut */
+  aiFilter?: boolean;
 }
 
 export interface BacktestSettings {
@@ -776,6 +778,8 @@ export interface BacktestSummary {
   winRate: number | null;
   buyHoldReturn: number | null;
   excessReturn: number | null;
+  /** vrai pour un backtest lance avec le filtre IA ; absent ou faux sinon */
+  aiFilter?: boolean | null;
 }
 
 export interface BacktestDetail {
@@ -800,6 +804,106 @@ export interface BacktestDetail {
   trades: BacktestTrade[];
   /** seances par an utilisees pour annualiser ; absent des anciens backtests (calcules avec 252) */
   periodsPerYear?: number;
+  /** present seulement pour un backtest lance avec le filtre IA */
+  aiFilter?: AiFilterReport;
+}
+
+// --- Filtre IA (exploratoire) d'un backtest (phase 7 du back, ecrans en phase 8) ---
+/** ACCEPTER : position ouverte ; IGNORER : aucune position (trade suivi sans argent) ; HORS_DOMAINE : passe sans filtre. */
+export type AiDecision = "ACCEPTER" | "IGNORER" | "HORS_DOMAINE";
+/** Pour une entree ignoree : ce qu'aurait donne le trade. */
+export type AiOutcome = "PERTE_EVITEE" | "GAIN_MANQUE" | "RESULTAT_NUL";
+/** RESEARCH_LIVE : barres Tiingo en direct ; RESEARCH_SNAPSHOT : instantane fige ; APP_DATA : donnees du module 6. */
+export type AiDataKind = "RESEARCH_LIVE" | "RESEARCH_SNAPSHOT" | "APP_DATA";
+
+export interface AiFilterModel {
+  name: string;
+  approach: string;
+  featureVersion: string;
+  modelCardSha256: string;
+  joblibSha256: string;
+  threshold: number;
+  decisionRule: string;
+  status?: string;
+  statusLabel?: string;
+  statusNote?: string;
+  registered: boolean;
+  registryModelId?: number;
+}
+
+export interface AiFilterDataSource {
+  kind: AiDataKind;
+  label: string;
+  instrument?: string;
+  snapshotName?: string;
+  snapshotSha256?: string;
+  firstBarDate?: string;
+  lastBarDate?: string;
+  bars?: number;
+  note?: string;
+}
+
+/** Reglages du backtest face a ceux de l'entrainement du modele. */
+export interface AiTrainingConditions {
+  sameAsTraining: boolean;
+  differences: string[];
+  trainingSettings: BacktestSettings;
+  message: string;
+}
+
+export interface AiFilterCounts {
+  examined: number;
+  accepted: number;
+  ignored: number;
+  outOfDomain: number;
+  inModelTraining: number;
+}
+
+/** Contribution au log-odds ; les indicatrices sont regroupees par famille (« stratégie MACD »), sans valeur. */
+export interface AiContribution {
+  variable: string;
+  value?: number;
+  imputed: boolean;
+  contribution: number;
+}
+
+export interface AiExaminedSignal {
+  signalDate: string;
+  entryDate: string;
+  decision: AiDecision;
+  /** absente hors du domaine */
+  probability?: number;
+  /** pourquoi l'entree est hors du domaine */
+  reason?: string;
+  contributions?: AiContribution[];
+  exitDate: string;
+  exitReason: ExitReason;
+  /** resultat net du trade, frais deduits (fraction) */
+  returnRate: number;
+  outcome?: AiOutcome;
+  inModelTraining?: boolean;
+}
+
+/**
+ * Bloc « filtre IA » d'un backtest filtre : les metriques principales du backtest sont celles AVEC le filtre ;
+ * ce bloc donne le meme backtest sans filtre et le detail de chaque entree examinee. Absent sans filtre.
+ */
+export interface AiFilterReport {
+  /** « Filtre exploratoire, non validé par un test propre » */
+  warning: string;
+  rule: string;
+  model: AiFilterModel;
+  data: AiFilterDataSource;
+  training: AiTrainingConditions;
+  unfiltered: BacktestMetrics;
+  unfilteredTrain?: BacktestSegment;
+  unfilteredTest?: BacktestSegment;
+  /** courbes du backtest sans filtre, aux dates de BacktestDetail.curves (absentes des backtests filtres d'avant la phase 8) */
+  unfilteredCurve?: BacktestComparisonCurve;
+  counts: AiFilterCounts;
+  signals: AiExaminedSignal[];
+  warnings: string[];
+  serviceMs?: number;
 }
 
 export interface BacktestComparisonRequest extends Omit<BacktestRequest, "strategyId"> {
@@ -1063,6 +1167,8 @@ export interface AdminBacktestItem {
   maxDrawdown: number | null;
   tradeCount: number | null;
   buyHoldReturn: number | null;
+  /** vrai pour un backtest lance avec le filtre IA */
+  aiFilter?: boolean;
 }
 export interface AdminComparisonItem {
   id: number;
@@ -1133,6 +1239,280 @@ export const analysisAdminApi = {
   stats: (weeks: number) => api.get<AnalysisAdminStats>("/analysis/admin/stats", { params: { weeks } }).then((r) => r.data),
   fundamentalsCache: () => api.get<FundamentalsCacheEntry[]>("/analysis/admin/fundamentals").then((r) => r.data),
   deleteFundamentals: (symbol: string) => api.delete(`/analysis/admin/fundamentals/${encodeURIComponent(symbol)}`),
+};
+
+// --- Recherche IA (administration, lecture seule ; routes reservees a l'ADMIN : 403 sinon) ---
+/** Version du modele servi par le service IA (empreintes de sa fiche et de son joblib). */
+export interface IaModelVersion {
+  name: string;
+  approach: string;
+  featureVersion: string;
+  modelCardSha256: string;
+  joblibSha256: string;
+}
+export interface IaModelStatus { code: string; label: string; explanation: string }
+export interface IaHealth {
+  state: string;
+  service: string;
+  startedAt: string;
+  status: IaModelStatus;
+  model: IaModelVersion;
+  singleCore: boolean;
+}
+/** Modele du registre retrouve par l'empreinte de la fiche du modele servi. */
+export interface IaRegistryCheck {
+  found: boolean;
+  modelId: number | null;
+  name: string | null;
+  registryStatus: string | null;
+  serviceStatus: string | null;
+  statusMatches: boolean;
+  joblibMatches: boolean;
+  message: string;
+}
+/** Etat du service IA : toujours renvoye (200) ; reachable = le service repond. */
+export interface IaStatusView {
+  reachable: boolean;
+  consistent: boolean;
+  baseUrl: string;
+  message: string;
+  health: IaHealth | null;
+  variablesMatch: boolean | null;
+  registry: IaRegistryCheck | null;
+}
+export interface IaModelInfo {
+  status: IaModelStatus;
+  version: IaModelVersion;
+  threshold: number;
+  decisionRule: string;
+  computation: string;
+  maxSignals: number;
+  featureVersion: string;
+  variables: { position: number; name: string; kind: string; nullable: boolean; outOfDomainWhenOne: boolean }[];
+  nullableVariables: string[];
+}
+/** Controle de parite du service : variables Java et probabilites contre le test de la phase 5. */
+export interface IaParityReport {
+  testDirectory: string;
+  datasetName: string;
+  principalBlock: number;
+  checked: number;
+  featureValuesCompared: number;
+  featureMismatches: number;
+  identicalProbabilities: number;
+  maxProbabilityGap: number;
+  decisionMismatches: number;
+  minDistanceToThreshold: number;
+  threshold: number;
+  passed: boolean;
+  criterion: string;
+  conclusion: string;
+  model: IaModelVersion;
+  statusLabel: string;
+  durationMs: number;
+}
+export interface IaBacktestParitySymbol {
+  symbol: string;
+  engineTrades: number;
+  datasetRows: number;
+  tradeMismatches: number;
+  principalExamined: number;
+  principalRows: number;
+  decisionMismatches: number;
+  featureMismatches: number;
+  maxProbabilityGap: number;
+}
+/** Parite du moteur de backtest filtre contre le jeu de donnees et les predictions figees de la phase 5. */
+export interface IaBacktestParityReport {
+  datasetName: string;
+  snapshotName: string;
+  principalFrom: string;
+  symbols: string[];
+  details: IaBacktestParitySymbol[];
+  engineTrades: number;
+  datasetRows: number;
+  tradeMismatches: number;
+  principalExamined: number;
+  principalRows: number;
+  decisionMismatches: number;
+  identicalProbabilities: number;
+  maxProbabilityGap: number;
+  featureMismatches: number;
+  ruleMismatches: number;
+  oneAtATimeChecked: number;
+  serviceCalls: number;
+  passed: boolean;
+  criterion: string;
+  conclusion: string;
+  durationMs: number;
+}
+export interface ResearchSnapshotSummary {
+  id: number;
+  name: string;
+  createdAt: string;
+  createdByEmail: string | null;
+  cutoffDate: string;
+  instrumentCount: number;
+  totalBars: number;
+  sha256: string;
+  durationMs: number;
+}
+export interface ResearchSnapshotIntegrity {
+  snapshotId: number;
+  name: string;
+  intact: boolean;
+  storedSha256: string;
+  computedSha256: string;
+  storedTotal: number;
+  actualTotal: number;
+  differences: string[];
+  checkedAt: string;
+}
+export interface ResearchDatasetView {
+  id: number;
+  name: string;
+  snapshotId: number;
+  snapshotName: string;
+  featureVersion: string;
+  sha256: string;
+  rows: number;
+  columns: number;
+  csvFile: string;
+  generatedAt: string | null;
+  registeredAt: string;
+}
+export interface ResearchModelView {
+  id: number;
+  name: string;
+  datasetId: number;
+  datasetName: string;
+  modelType: string;
+  threshold: number | null;
+  joblibFile: string;
+  joblibSha256: string;
+  modelCardSha256: string;
+  /** EXPLORATORY pour le modele v1 ; null si non renseigne */
+  status: string | null;
+  statusLabel: string | null;
+  statusNote: string | null;
+  trainedAt: string | null;
+  registeredAt: string;
+}
+/** Empreinte d'un fichier de sortie : annoncee par la description, recalculee par le back. */
+export interface ResearchFileCheck {
+  file: string;
+  expectedSha256?: string;
+  actualSha256?: string;
+  present: boolean;
+  identical: boolean;
+}
+/** Une configuration (ou une reference) de la validation glissante de la phase 4 ; ecarts en fraction par trade. */
+export interface Phase4Summary {
+  config: string;
+  candidate: boolean;
+  model: string;
+  setting: string;
+  features: string;
+  meanDelta: number;
+  stdDelta: number;
+  foldsWon: number;
+  ciLow: number;
+  ciHigh: number;
+  meanAuc: number;
+  meanBrier: number;
+  meanSelectionAcceptedShare: number;
+  meanValidationAcceptedShare: number;
+  eligible: boolean;
+  retained: boolean;
+}
+export interface Phase4Results {
+  available: boolean;
+  /** pourquoi les resultats sont absents (fichiers d'une autre machine, JSON illisible) */
+  message?: string;
+  directory: string;
+  generatedAt?: string;
+  selectionRule?: string;
+  regimesRule?: string;
+  bootstrapRule?: string;
+  deltaDefinition?: string;
+  retained?: string;
+  decision?: string[];
+  regimes?: string;
+  summaries?: Phase4Summary[];
+  configurations?: { id: string; label: string; model: string; features: string }[];
+  folds?: { fold: number; validation: string[]; selectionWindow: string[]; trainRows: number; validationRows: number }[];
+  retainedMinusStrategyOnly?: { meanDiff: number; foldsRetainedBetter: number; ciLow: number; ciHigh: number };
+  files?: ResearchFileCheck[];
+}
+/** Une approche sur un bloc du test de la phase 5 ; ecarts et rendements en fraction par trade. */
+export interface Phase5Row {
+  block: string;
+  approach: string;
+  acceptance: string;
+  threshold: number | null;
+  rows: number;
+  accepted: number;
+  acceptedShare: number;
+  auc: number;
+  brier: number;
+  precisionAccepted: number | null;
+  meanReturnAccepted: number | null;
+  meanReturnAll: number;
+  delta: number;
+  ciLow: number;
+  ciHigh: number;
+  months: number;
+}
+export interface Phase5Comparison {
+  block: string;
+  comparison: string;
+  a: string;
+  b: string;
+  meanGap: number;
+  ciLow: number;
+  ciHigh: number;
+  decisive: boolean;
+  conclusion: string;
+}
+export interface Phase5Results {
+  available: boolean;
+  message?: string;
+  directory: string;
+  generatedAt?: string;
+  run?: string;
+  frozenAt?: string;
+  manifestSha256?: string;
+  commit?: string;
+  commitDate?: string;
+  /** regle de conclusion ecrite avant le test */
+  conclusionRule?: string;
+  /** conclusion selon cette regle, par comparaison (bloc principal) */
+  decision?: Record<string, string>;
+  blocks?: { id: string; instruments: string; from: string; to: string | null; decisive: boolean; label: string }[];
+  approaches?: Record<string, string>;
+  counts?: Record<string, { trades: number; instruments: number }>;
+  results?: Phase5Row[];
+  comparisons?: Phase5Comparison[];
+  strategyOnlyCarryOver?: string;
+  limits?: string[];
+  files?: ResearchFileCheck[];
+}
+export interface ResearchResults { phase4: Phase4Results; phase5: Phase5Results }
+
+export const researchAdminApi = {
+  aiStatus: () => api.get<IaStatusView>("/analysis/admin/research/ai/status").then((r) => r.data),
+  aiModel: () => api.get<IaModelInfo>("/analysis/admin/research/ai/model").then((r) => r.data),
+  /** quelques secondes : 200 trades du test de la phase 5 par defaut */
+  parityCheck: () => api.post<IaParityReport>("/analysis/admin/research/ai/parity-check", {}).then((r) => r.data),
+  /** quelques secondes a quelques dizaines : backtests filtres de 4 instruments, sans le controle un appel par entree */
+  backtestParity: () =>
+    api.post<IaBacktestParityReport>("/analysis/admin/research/ai/backtest-parity", { oneAtATime: false }).then((r) => r.data),
+  results: () => api.get<ResearchResults>("/analysis/admin/research/ai/results").then((r) => r.data),
+  snapshots: () => api.get<ResearchSnapshotSummary[]>("/analysis/admin/research/snapshots").then((r) => r.data),
+  snapshotIntegrity: (id: number) =>
+    api.get<ResearchSnapshotIntegrity>(`/analysis/admin/research/snapshots/${id}/integrity`).then((r) => r.data),
+  datasets: () => api.get<ResearchDatasetView[]>("/analysis/admin/research/datasets").then((r) => r.data),
+  models: () => api.get<ResearchModelView[]>("/analysis/admin/research/models").then((r) => r.data),
 };
 
 // ─── Module 4 : Formation & Pedagogie ────────────────────────────────────────

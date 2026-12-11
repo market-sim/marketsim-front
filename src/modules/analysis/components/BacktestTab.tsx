@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ChevronDown, FlaskConical, Play } from "lucide-react";
+import { BrainCircuit, ChevronDown, FlaskConical, Play, PowerOff } from "lucide-react";
 import { backtestsApi, type Asset, type BacktestDetail, type Strategy } from "../../../api/endpoints";
 import { errorMessage } from "../../../api/client";
 import { CardShell, DISPLAY, MONO } from "../../../shared/ui";
@@ -7,12 +7,14 @@ import { Button } from "../../../app/components/ui/button";
 import { Input } from "../../../app/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../app/components/ui/select";
 import { Skeleton } from "../../../app/components/ui/skeleton";
+import { Switch } from "../../../app/components/ui/switch";
+import { IA_LAUNCH_HINT, isIaUnavailable } from "../aiFilter";
 import { buildBacktestRequest, DEFAULT_BACKTEST_FORM, type BacktestField, type BacktestFormValues } from "../backtestForm";
 import { isNotFound } from "../errors";
 import { todayIso } from "../format";
 import { paramsSummary, typeRule, typeShort } from "../strategyRules";
 import BacktestResult from "./BacktestResult";
-import { EmptyState, ErrorBanner, Field, FIELD_DARK, OUTLINE_DARK } from "./Feedback";
+import { EmptyState, ErrorBanner, Field, FIELD_DARK, OUTLINE_DARK, SWITCH_DARK } from "./Feedback";
 
 interface Props {
   strategies: Strategy[];
@@ -34,16 +36,21 @@ interface Props {
   onAutoRunStarted?: () => void;
   /** vrai quand les reglages ont ete preremplis avec les parametres par defaut de l'administrateur */
   adminDefaults?: boolean;
+  /** option « Filtre IA (exploratoire) », gardee par la page (survit au changement d'onglet et a la relance) */
+  aiFilter?: boolean;
+  onAiFilterChange?: (on: boolean) => void;
 }
 
 /** Onglet « Backtest » : formulaire de lancement (POST /api/analysis/backtests) puis ecran de resultats. */
 export default function BacktestTab({
   strategies, strategiesLoading, assets, values, onValuesChange, result, onResult, onStrategyGone, onGoToStrategies, onOpenHistory,
-  autoRun = false, onAutoRunStarted, adminDefaults = false,
+  autoRun = false, onAutoRunStarted, adminDefaults = false, aiFilter = false, onAiFilterChange,
 }: Props) {
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** message du 503 du service IA (arrete ou trop lent) : encadre a part, avec l'instruction de lancement */
+  const [iaError, setIaError] = useState("");
   const [advanced, setAdvanced] = useState(
     values.slippagePct !== DEFAULT_BACKTEST_FORM.slippagePct || values.positionPct !== DEFAULT_BACKTEST_FORM.positionPct
     || values.riskFreePct !== DEFAULT_BACKTEST_FORM.riskFreePct,
@@ -99,18 +106,23 @@ export default function BacktestTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRun]);
 
-  const run = async () => {
+  /** withFilter : option du formulaire, sauf « Lancer sans le filtre » apres un service IA arrete */
+  const run = async (withFilter = aiFilter) => {
     setSubmitted(true);
     const { request } = buildBacktestRequest(checkedValues);
     if (!request) return;
     setBusy(true);
     setError("");
+    setIaError("");
     try {
-      const detail = await backtestsApi.run(request);
+      // le champ n'est envoye que s'il est vrai : la demande d'un backtest sans filtre est celle d'avant la phase 8
+      const detail = await backtestsApi.run(withFilter ? { ...request, aiFilter: true } : request);
       scrollToResult.current = true;
       onResult(detail);
     } catch (err) {
-      setError(errorMessage(err));
+      // service IA arrete : rien n'est enregistre ; le backtest sans filtre reste possible
+      if (isIaUnavailable(err)) setIaError(errorMessage(err));
+      else setError(errorMessage(err));
       // strategie supprimee entre-temps : elle doit aussi disparaitre de la liste de choix
       if (isNotFound(err)) onStrategyGone();
     } finally {
@@ -214,9 +226,34 @@ export default function BacktestTab({
             )}
           </div>
 
-          {error && <ErrorBanner message={error} />}
+          <div className="rounded-lg border border-violet-200 bg-violet-50/60 px-4 py-3 dark:border-violet-800 dark:bg-violet-950/20">
+            <div className="flex items-center gap-3">
+              <Switch id="bt-aiFilter" className={SWITCH_DARK} checked={aiFilter} onCheckedChange={(on) => { onAiFilterChange?.(on); setIaError(""); }} />
+              <label htmlFor="bt-aiFilter" className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+                <BrainCircuit className="w-4 h-4 text-violet-600 dark:text-violet-300" />Filtre IA <span className="font-semibold text-violet-700 dark:text-violet-300">(exploratoire)</span>
+              </label>
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-1.5 max-w-3xl">
+              À chaque signal d'achat, un modèle de régression logistique estime la probabilité que le trade soit gagnant ; sous son seuil,
+              l'entrée est ignorée. Modèle <b>exploratoire, non validé par un test propre</b> : le résultat est comparé au même backtest sans filtre,
+              calculé sur les barres de recherche Tiingo (le service IA doit être lancé).
+            </p>
+          </div>
 
-          <Button type="submit" disabled={busy}><Play />{busy ? "Calcul en cours…" : "Lancer le backtest"}</Button>
+          {error && <ErrorBanner message={error} />}
+          {iaError && (
+            <div role="alert" className="flex flex-wrap items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+              <PowerOff className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-medium">{iaError}</p>
+                <p className="text-[12px]">{IA_LAUNCH_HINT} Rien n'a été enregistré. Le backtest sans filtre reste disponible.</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" className={OUTLINE_DARK} disabled={busy}
+                onClick={() => { onAiFilterChange?.(false); void run(false); }}>Lancer sans le filtre</Button>
+            </div>
+          )}
+
+          <Button type="submit" disabled={busy}><Play />{busy ? "Calcul en cours…" : aiFilter ? "Lancer le backtest filtré" : "Lancer le backtest"}</Button>
         </form>
       </CardShell>
 

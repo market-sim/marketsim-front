@@ -6,6 +6,7 @@ import {
   DASH, dateTime, gainClass, money, moneySigned, num, pctPlain, pctSigned, periodsPerYearText, price, ptsSigned, shortHash,
 } from "../format";
 import { paramsSummary, typeLabel, typeShort } from "../strategyRules";
+import AiFilterPanel from "./AiFilterPanel";
 import { DrawdownChart, EquityChart, type CurveRow } from "./BacktestCharts";
 
 const REASON: Record<ExitReason, { label: string; className: string }> = {
@@ -15,7 +16,8 @@ const REASON: Record<ExitReason, { label: string; className: string }> = {
   END_OF_PERIOD: { label: "Fin de période", className: "bg-slate-100 text-slate-600" },
 };
 
-const sourceLabel = (source: string) => (source === "YAHOO" ? "Yahoo Finance" : source === "CSV" ? "CSV importé" : source);
+const sourceLabel = (source: string) =>
+  source === "YAHOO" ? "Yahoo Finance" : source === "CSV" ? "CSV importé" : source === "TIINGO" ? "Tiingo (barres de recherche)" : source;
 
 /** Carte d'une metrique : libelle, valeur, precision facultative. */
 function Tile({ label, value, sub, tone = "text-foreground" }: { label: string; value: string; sub?: string; tone?: string }) {
@@ -86,6 +88,9 @@ export default function BacktestResult({ detail, actions }: { detail: BacktestDe
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold text-foreground" style={DISPLAY}>{detail.strategyName} · {detail.symbol}</h3>
               <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700">{typeShort[detail.strategyType]}</span>
+              {detail.aiFilter && (
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-violet-50 text-violet-800 dark:bg-violet-950/40 dark:text-violet-200">Filtre IA (exploratoire)</span>
+              )}
             </div>
             <p className="text-[11px] text-muted-foreground mt-1" style={MONO}>
               {detail.from} → {detail.to} · {rows.length} séances · lancé le {dateTime(detail.createdAt)}
@@ -134,10 +139,14 @@ export default function BacktestResult({ detail, actions }: { detail: BacktestDe
         </Group>
       </CardShell>
 
+      {/* ── Filtre IA : comparaison au meme backtest sans filtre, signaux, modele (backtests filtres seulement) ── */}
+      {/* key : filtre, tri et page du tableau repartent de zero a chaque nouveau resultat */}
+      {detail.aiFilter && <AiFilterPanel key={detail.id} detail={detail} report={detail.aiFilter} />}
+
       {/* ── Courbes ── */}
       <CardShell className="p-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2">
-          <h3 className="text-sm font-semibold text-foreground" style={DISPLAY}>Capital : stratégie et buy &amp; hold</h3>
+          <h3 className="text-sm font-semibold text-foreground" style={DISPLAY}>{detail.aiFilter ? "Capital avec le filtre IA et drawdown" : <>Capital : stratégie et buy &amp; hold</>}</h3>
           <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"><span className="w-3.5 h-0.5 rounded-full" style={{ background: c.blue }} />Stratégie</span>
           <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"><span className="w-3.5 h-0.5 rounded-full" style={{ background: c.neutral }} />Buy &amp; hold</span>
         </div>

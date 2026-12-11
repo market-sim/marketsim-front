@@ -12,7 +12,7 @@ import { useCoachFocus } from "../coach/coachFocus";
 import {
   applyDefaults, DEFAULT_BACKTEST_FORM, SETTINGS_KEYS, settingsFields, type BacktestFormValues, type SettingsFields,
 } from "./backtestForm";
-import AdminTab, { type AdminSection } from "./components/admin/AdminTab";
+import AdminTab from "./components/admin/AdminTab";
 import BacktestTab from "./components/BacktestTab";
 import ComparisonTab from "./components/ComparisonTab";
 import FundamentalsTab from "./components/FundamentalsTab";
@@ -21,21 +21,19 @@ import StrategiesTab from "./components/StrategiesTab";
 import TechnicalTab from "./components/TechnicalTab";
 import { DEFAULT_TECH, type TechSettings } from "./technical";
 import { DEFAULT_COMPARISON_FORM, type ComparisonFormValues, type ComparisonRun } from "./comparison";
+import { resolveAdminSection, resolveTab, visibleTabIds, type TabId } from "./tabs";
 
-type TabId = "technique" | "fondamentale" | "strategies" | "backtest" | "historique" | "comparaison" | "admin";
-
-/** adminOnly : onglet absent pour un utilisateur ordinaire (et ?tab=admin le ramene a l'analyse technique). */
-const TABS: { id: TabId; label: string; Icon: typeof LineChart; adminOnly?: boolean }[] = [
+/** Libelle et icone de chaque onglet ; leur visibilite selon le role est dans tabs.ts (?tab=admin ramene un
+ * utilisateur ordinaire a l'analyse technique). */
+const TABS: { id: TabId; label: string; Icon: typeof LineChart }[] = [
   { id: "technique", label: "Analyse technique", Icon: LineChart },
   { id: "fondamentale", label: "Analyse fondamentale", Icon: Landmark },
   { id: "strategies", label: "Stratégies", Icon: ListChecks },
   { id: "backtest", label: "Backtest", Icon: FlaskConical },
   { id: "historique", label: "Historique", Icon: History },
   { id: "comparaison", label: "Comparaison", Icon: GitCompare },
-  { id: "admin", label: "Administration", Icon: ShieldCheck, adminOnly: true },
+  { id: "admin", label: "Administration", Icon: ShieldCheck },
 ];
-
-const ADMIN_SECTIONS: AdminSection[] = ["defaults", "results", "stats", "cache"];
 
 /** Meme apparence que les onglets du module Agent : pastille bleue sur l'onglet actif. */
 const TAB_CLASS =
@@ -47,7 +45,7 @@ const TAB_CLASS =
  * Module 3 : Analyse financiere & Backtesting.
  * Une seule route (/analysis) : l'onglet affiche est dans l'URL (?tab=...), ainsi que, dans l'historique, la section
  * (&section=comparaisons), le backtest ouvert (&id=...) ou la comparaison ouverte (&comparison=...), et dans
- * l'administration (ADMIN seulement) la section (&section=defaults|results|stats|cache), la liste (&view=) et
+ * l'administration (ADMIN seulement) la section (&section=defaults|results|stats|cache|research), la liste (&view=) et
  * l'element ouvert (&id=).
  * La page garde ce qui doit survivre a un changement d'onglet : reglages, saisie et dernier resultat.
  */
@@ -57,9 +55,10 @@ export default function AnalysisPage() {
   // meme facon que le reste du front de connaitre le role (ProtectedRoute, FundamentalsTab) ; le back reste
   // l'arbitre : ses routes d'administration repondent 403 a un utilisateur ordinaire
   const isAdmin = user?.role === "ADMIN";
-  const visibleTabs = TABS.filter((t) => !t.adminOnly || isAdmin);
-  const tab: TabId = visibleTabs.find((t) => t.id === search.get("tab"))?.id ?? "technique";
-  const adminSection: AdminSection = ADMIN_SECTIONS.find((s) => s === search.get("section")) ?? "defaults";
+  const visibleIds = visibleTabIds(user?.role);
+  const visibleTabs = TABS.filter((t) => visibleIds.includes(t.id));
+  const tab: TabId = resolveTab(search.get("tab"), user?.role);
+  const adminSection = resolveAdminSection(search.get("section"));
   /** identifiant strictement positif lu dans l'URL, sinon null */
   const idFrom = (name: string) => {
     const value = Number(search.get(name));
@@ -87,6 +86,8 @@ export default function AnalysisPage() {
   const [techConfigId, setTechConfigId] = useState<number | null>(null);
   const [form, setForm] = useState<BacktestFormValues>(DEFAULT_BACKTEST_FORM);
   const [result, setResult] = useState<BacktestDetail | null>(null);
+  /** option « Filtre IA (exploratoire) » du formulaire de backtest (eteinte par defaut) */
+  const [aiFilter, setAiFilter] = useState(false);
   const [comparisonForm, setComparisonForm] = useState<ComparisonFormValues>(DEFAULT_COMPARISON_FORM);
   const [comparison, setComparison] = useState<ComparisonRun | null>(null);
   /** action affichee dans l'analyse fondamentale (vide : la premiere de la liste) */
@@ -155,6 +156,8 @@ export default function AnalysisPage() {
       ...DEFAULT_BACKTEST_FORM, strategyId: String(d.strategyId), symbol: d.symbol, from: d.from, to: d.to,
       splitDate: d.splitDate ?? "", ...settingsFields(d.settings),
     });
+    // un backtest filtre est relance avec le filtre (memes reglages)
+    setAiFilter(!!d.aiFilter);
     setBacktestAutoRun(true);
     go("backtest");
   };
@@ -196,7 +199,8 @@ export default function AnalysisPage() {
           values={form} onValuesChange={setForm} result={result}
           onResult={(detail) => { setResult(detail); loadStrategies(); }} onStrategyGone={loadStrategies}
           onGoToStrategies={() => go("strategies")} onOpenHistory={() => go("historique")}
-          autoRun={backtestAutoRun} onAutoRunStarted={() => setBacktestAutoRun(false)} adminDefaults={defaultsLoaded} />
+          autoRun={backtestAutoRun} onAutoRunStarted={() => setBacktestAutoRun(false)} adminDefaults={defaultsLoaded}
+          aiFilter={aiFilter} onAiFilterChange={setAiFilter} />
       </TabsContent>
 
       <TabsContent value="historique">

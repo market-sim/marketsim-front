@@ -3,16 +3,19 @@ import type { Asset, BacktestSettings } from "../../../../api/endpoints";
 import { CardShell, DISPLAY } from "../../../../shared/ui";
 import AdminDefaults from "./AdminDefaults";
 import AdminFundamentalsCache from "./AdminFundamentalsCache";
+import AdminResearch from "./AdminResearch";
+import type { AdminSection } from "../../tabs";
 import AdminResults, { type ResultsView } from "./AdminResults";
 import AdminStatistics from "./AdminStatistics";
 
-export type AdminSection = "defaults" | "results" | "stats" | "cache";
+export type { AdminSection };
 
 const SECTIONS: { id: AdminSection; label: string }[] = [
   { id: "defaults", label: "Paramètres par défaut" },
   { id: "results", label: "Résultats" },
   { id: "stats", label: "Statistiques" },
   { id: "cache", label: "Cache fondamental" },
+  { id: "research", label: "Recherche IA" },
 ];
 
 interface Props {
@@ -48,7 +51,8 @@ export default function AdminTab({ assets, section, onSection, view, openId, onN
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-foreground" style={DISPLAY}>Administration du module</h3>
               <p className="text-[12px] text-muted-foreground mt-0.5 max-w-3xl">
-                Paramètres des simulations, résultats et statistiques de tous les utilisateurs, cache de l'analyse fondamentale.
+                Paramètres des simulations, résultats et statistiques de tous les utilisateurs, cache de l'analyse fondamentale,
+                recherche IA (lecture seule).
                 Réservé aux administrateurs.
               </p>
             </div>
@@ -69,6 +73,7 @@ export default function AdminTab({ assets, section, onSection, view, openId, onN
       {section === "results" && <AdminResults assets={assets} view={view} openId={openId} onNavigate={onNavigate} />}
       {section === "stats" && <AdminStatistics />}
       {section === "cache" && <AdminFundamentalsCache />}
+      {section === "research" && <AdminResearch />}
     </div>
   );
 }
